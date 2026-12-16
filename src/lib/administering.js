@@ -41,6 +41,16 @@ export function attributionFields(active, accountUserId) {
   }
 }
 
+// Display name of who administered a dose: prefer the caregiver selected on the
+// device (administered_by_name), then fall back to the logged-in account resolved
+// through staffMap ({ user_id: name }). Returns null when neither is known.
+export function administeredByLabel(record, staffMap) {
+  const name = record?.administered_by_name?.trim()
+  if (name) return name
+  if (record?.administered_by) return staffMap?.[record.administered_by] ?? 'Staff'
+  return null
+}
+
 // Insert that survives the pre-migration window: if the new attribution columns
 // don't exist yet, it retries without them so dispensing never breaks.
 export async function insertWithAttribution(table, payload) {

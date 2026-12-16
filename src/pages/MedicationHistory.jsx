@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase'
 import { useCommunity } from '../context/CommunityContext'
 import Layout from '../components/layout/Layout'
 import { localDateStr } from '../lib/dateUtils'
+import { administeredByLabel } from '../lib/administering'
 
 function fmt12(t) {
   const [h, m] = t.split(':').map(Number)
@@ -121,6 +122,7 @@ export default function MedicationHistory() {
         administered_date,
         administered_at,
         administered_by,
+        administered_by_name,
         medications!medication_id(medication_name, dose),
         residents!resident_id(full_name, first_name, middle_name, last_name, room_number, avatar_url, date_of_birth)
       `)
@@ -297,9 +299,9 @@ export default function MedicationHistory() {
                             Given {new Date(record.administered_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
                           </p>
                         )}
-                        {record.administered_by && (
+                        {administeredByLabel(record, staffMap) && (
                           <p className="text-xs text-slate-400 mt-0.5">
-                            by {staffMap[record.administered_by] ?? 'Staff'}
+                            by {administeredByLabel(record, staffMap)}
                           </p>
                         )}
                       </div>
