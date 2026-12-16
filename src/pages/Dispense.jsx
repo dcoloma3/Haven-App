@@ -7,7 +7,7 @@ import { HelpIcon } from '../components/ui/Tooltip'
 import { localDateStr } from '../lib/dateUtils'
 import { adminKey, isMedDueOnDate } from '../lib/medStatus'
 import AdministeringBar from '../components/dispense/AdministeringBar'
-import { attributionFields, insertWithAttribution } from '../lib/administering'
+import { attributionFields, insertWithAttribution, administeredByLabel } from '../lib/administering'
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -253,7 +253,7 @@ function GivenByLine({ record, staffMap }) {
   const t = record.administered_at
     ? new Date(record.administered_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
     : null
-  const by = record.administered_by ? (staffMap[record.administered_by] ?? 'Staff') : null
+  const by = administeredByLabel(record, staffMap)
   if (!t && !by) return null
   return (
     <p className="text-xs text-emerald-600 mt-0.5">

@@ -3,6 +3,7 @@ import { supabase } from '../../lib/supabase'
 import { generateMarGridPDF } from '../../lib/marGridPDF'
 import { useCommunity } from '../../context/CommunityContext'
 import { localDateStr } from '../../lib/dateUtils'
+import { administeredByLabel } from '../../lib/administering'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -128,7 +129,7 @@ export default function ResidentMedHistory({ residentId }) {
     const [{ data: routine }, { data: prn }] = await Promise.all([
       supabase
         .from('medication_administrations')
-        .select('id, medication_id, scheduled_time, administered_date, administered_at, administered_by, medications!medication_id(medication_name, dose)')
+        .select('id, medication_id, scheduled_time, administered_date, administered_at, administered_by, administered_by_name, medications!medication_id(medication_name, dose)')
         .eq('resident_id', residentId)
         .gte('administered_date', from)
         .lte('administered_date', to)
@@ -436,7 +437,7 @@ export default function ResidentMedHistory({ residentId }) {
                 <div className="divide-y divide-slate-100 border border-slate-100 rounded-xl overflow-hidden">
                   {routine.map(record => {
                     const med = record.medications
-                    const givenBy = record.administered_by ? (staffMap[record.administered_by] ?? 'Staff') : null
+                    const givenBy = administeredByLabel(record, staffMap)
                     return (
                       <div key={record.id} className="flex items-center justify-between px-4 py-3 bg-white hover:bg-slate-50 transition-colors">
                         <div className="flex-1 min-w-0">
@@ -458,7 +459,7 @@ export default function ResidentMedHistory({ residentId }) {
                   })}
 
                   {prn.map(record => {
-                    const givenBy = record.administered_by ? (staffMap[record.administered_by] ?? 'Staff') : null
+                    const givenBy = administeredByLabel(record, staffMap)
                     return (
                       <div key={record.id} className="flex items-center justify-between px-4 py-3 bg-purple-50/40 hover:bg-purple-50/70 transition-colors">
                         <div className="flex-1 min-w-0">
