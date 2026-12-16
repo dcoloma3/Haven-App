@@ -32,14 +32,47 @@ const PERIODS = ['AM', 'PM']
 function pad2(n) { return String(n).padStart(2, '0') }
 function daysInMonth(year, month) { return new Date(year, month, 0).getDate() }
 
-export async function generateBowelGridPDF({ residentId, communityId, month, year, supabase }) {
-  const mm   = pad2(month)
-  const days = daysInMonth(year, month)
-
-  // Local-month bounds, widened ±1 day in UTC so entries near a boundary aren't
-  // dropped; each entry is then placed by its LOCAL date.
+// Local-month bounds, widened ±1 day in UTC so entries near a boundary aren't
+// dropped; each entry is then placed by its LOCAL date.
+function monthBounds(year, month, days) {
   const fromBound = new Date(year, month - 1, 1, 0, 0, 0); fromBound.setDate(fromBound.getDate() - 1)
   const toBound   = new Date(year, month - 1, days, 23, 59, 59); toBound.setDate(toBound.getDate() + 1)
+  return { fromBound, toBound }
+}
+
+function residentName(r) {
+  return r?.full_name || `${r?.first_name || ''} ${r?.last_name || ''}`.trim() || 'Unknown'
+}
+
+// Group a resident's entries into cell key `${period}|${day}` → array, counting
+// only entries whose LOCAL date falls in the report month.
+function buildCells(entries, year, month) {
+  const cells = {}
+  let total = 0
+  for (const e of entries) {
+    const dt = new Date(e.occurred_at)
+    if (dt.getFullYear() !== year || dt.getMonth() !== month - 1) continue
+    const day = dt.getDate()
+    const period = e.period === 'PM' ? 'PM' : 'AM'
+    ;(cells[`${period}|${day}`] = cells[`${period}|${day}`] || []).push(e)
+    total++
+  }
+  return { cells, total }
+}
+
+// Draw one resident's full page onto the doc (caller handles addPage / save).
+function renderResidentPage(doc, { resName, communityName, month, year, cells, total, days }) {
+  doc.setFillColor(255, 255, 255)
+  doc.rect(0, 0, PAGE_W, PAGE_H, 'F')
+  drawHeader(doc, resName, communityName || '', month, year)
+  drawGrid(doc, cells, days)
+  drawLegend(doc, total)
+  drawFooter(doc, month, year)
+}
+
+export async function generateBowelGridPDF({ residentId, communityId, month, year, supabase }) {
+  const days = daysInMonth(year, month)
+  const { fromBound, toBound } = monthBounds(year, month, days)
 
   const [resRes, comRes, bmRes] = await Promise.all([
     supabase.from('residents').select('first_name, last_name, full_name').eq('id', residentId).single(),
@@ -48,38 +81,48 @@ export async function generateBowelGridPDF({ residentId, communityId, month, yea
       .gte('occurred_at', fromBound.toISOString()).lte('occurred_at', toBound.toISOString()),
   ])
 
-  const resident = resRes.data ?? {}
-  const community = comRes.data ?? {}
-  const entries  = bmRes.data ?? []
+  const resName = residentName(resRes.data)
+  const { cells, total } = buildCells(bmRes.data ?? [], year, month)
 
-  const resName = resident.full_name
-    || `${resident.first_name || ''} ${resident.last_name || ''}`.trim()
-    || 'Unknown'
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'letter' })
+  renderResidentPage(doc, { resName, communityName: comRes.data?.name, month, year, cells, total, days })
 
-  // cell key `${period}|${day}` → array of entries
-  const cells = {}
-  let total = 0
-  for (const e of entries) {
-    const dt = new Date(e.occurred_at)
-    if (dt.getFullYear() !== year || dt.getMonth() !== month - 1) continue
-    const day = dt.getDate()
-    const period = e.period === 'PM' ? 'PM' : 'AM'
-    const key = `${period}|${day}`
-    ;(cells[key] = cells[key] || []).push(e)
-    total++
+  doc.save(`BowelLog_${resName.replace(/[^a-zA-Z0-9]/g, '_')}_${year}-${pad2(month)}.pdf`)
+}
+
+// Whole-home monthly report: one page per active resident, same grid layout.
+export async function generateHomeBowelGridPDF({ communityId, month, year, supabase }) {
+  const days = daysInMonth(year, month)
+  const { fromBound, toBound } = monthBounds(year, month, days)
+
+  const [comRes, resRes, bmRes] = await Promise.all([
+    supabase.from('communities').select('name').eq('id', communityId).single(),
+    supabase.from('residents').select('id, first_name, last_name, full_name')
+      .eq('community_id', communityId).eq('status', 'active')
+      .order('last_name', { ascending: true }),
+    supabase.from('bowel_movements').select('*').eq('community_id', communityId)
+      .gte('occurred_at', fromBound.toISOString()).lte('occurred_at', toBound.toISOString()),
+  ])
+
+  const communityName = comRes.data?.name || ''
+  const residents = resRes.data ?? []
+  if (!residents.length) return false
+
+  const byResident = {}
+  for (const e of bmRes.data ?? []) {
+    ;(byResident[e.resident_id] = byResident[e.resident_id] || []).push(e)
   }
 
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'letter' })
-  doc.setFillColor(255, 255, 255)
-  doc.rect(0, 0, PAGE_W, PAGE_H, 'F')
+  residents.forEach((resident, i) => {
+    if (i > 0) doc.addPage()
+    const { cells, total } = buildCells(byResident[resident.id] ?? [], year, month)
+    renderResidentPage(doc, { resName: residentName(resident), communityName, month, year, cells, total, days })
+  })
 
-  drawHeader(doc, resName, community.name || '', month, year)
-  drawGrid(doc, cells, days)
-  drawLegend(doc, total)
-  drawFooter(doc, month, year)
-
-  const safeName = resName.replace(/[^a-zA-Z0-9]/g, '_')
-  doc.save(`BowelLog_${safeName}_${year}-${mm}.pdf`)
+  const safeCom = communityName.replace(/[^a-zA-Z0-9]/g, '_') || 'Home'
+  doc.save(`BowelLog_AllResidents_${safeCom}_${year}-${pad2(month)}.pdf`)
+  return true
 }
 
 function drawHeader(doc, resName, communityName, month, year) {
